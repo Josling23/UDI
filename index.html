@@ -4477,7 +4477,26 @@ function fusionarConServidor(local, servidor, conocido) {
       const k = _claveDeElemento(x);
       return servidorClaves.has(k) || !conocidoClaves.has(k);
     });
-    return [...localSinLosBorradosPorOtros, ...recuperados];
+    // Un elemento que esta en los DOS lados (local y servidor) no se puede
+    // dar por bueno tal como esta en local: otra persona pudo haberle
+    // cambiado un campo. Antes se conservaba la copia local entera y el
+    // cambio del otro se descartaba -- por eso una linea de Lyca que Douglas
+    // marcaba "vendida" le volvia a salir "disponible" a Jose o a Oriana, y
+    // al siguiente guardado de ellos la venta de Douglas se perdia del
+    // servidor. Pasaba con CUALQUIER edicion a un registro que ya existia
+    // (un sueldo, un estado, un cliente), no solo con las Lycas.
+    // Ahora se fusiona campo por campo contra lo que esta sesion conocia:
+    // lo que ESTA sesion cambio se respeta, y lo que cambio otra llega.
+    const servidorPorClave = new Map();
+    servidor.forEach(x => servidorPorClave.set(_claveDeElemento(x), x));
+    const conocidoPorClave = new Map();
+    conocidoArr.forEach(x => conocidoPorClave.set(_claveDeElemento(x), x));
+    const fusionados = localSinLosBorradosPorOtros.map(x => {
+      const k = _claveDeElemento(x);
+      if (!servidorPorClave.has(k)) return x;   // solo local: recien agregado aqui
+      return fusionarConServidor(x, servidorPorClave.get(k), conocidoPorClave.get(k));
+    });
+    return [...fusionados, ...recuperados];
   }
   if (servidor && typeof servidor === 'object') {
     const localObj = (local && typeof local === 'object' && !Array.isArray(local)) ? local : {};
@@ -4487,8 +4506,15 @@ function fusionarConServidor(local, servidor, conocido) {
       if (k in out) {
         if (Array.isArray(servidor[k]) || (servidor[k] && typeof servidor[k] === 'object')) {
           out[k] = fusionarConServidor(out[k], servidor[k], conocidoObj[k]);
+        } else if (k in conocidoObj && out[k] === conocidoObj[k] && servidor[k] !== conocidoObj[k]) {
+          // Valor simple que esta sesion NO toco (sigue igual que cuando lo
+          // conocio) y que en el servidor SI cambio: lo cambio otra persona,
+          // asi que gana el del servidor. Antes ganaba siempre el local y el
+          // cambio del otro se perdia -- y encima se le reescribia el valor
+          // viejo al servidor en el siguiente guardado.
+          out[k] = servidor[k];
         }
-        // Primitivo y ya existe localmente: se respeta el valor local (pudo haber sido editado en esta sesión).
+        // Si difiere de lo conocido, lo cambio ESTA sesion: gana el local.
       } else if (!(k in conocidoObj)) {
         // Clave nueva que esta sesión nunca conoció -> la agregó alguien más -> se recupera completa.
         out[k] = servidor[k];
